@@ -1,0 +1,30 @@
+name: Monitor de Passagens Aéreas
+
+on:
+  # Roda automaticamente 2 vezes ao dia (às 08:00 e às 20:00 horário de Brasília / 11:00 e 23:00 UTC)
+  schedule:
+    - cron: '0 11,23 * * *'
+  # Botão manual no GitHub para você testar na hora que quiser!
+  workflow_dispatch:
+
+jobs:
+  verificar-precos:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Executar consulta de voos
+        env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_IDS: ${{ secrets.TELEGRAM_CHAT_IDS }}
+        run: mvn spring-boot:run
