@@ -15,5 +15,5 @@ monitor:
   destino: REC
   data-ida: 2027-01-15
   data-volta: 2027-01-20
-  preco-alvo-brl: 900.00
+  preco-alvo-brl: 1000.00
   notificar-sempre: false
