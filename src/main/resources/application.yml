@@ -10,10 +10,23 @@ telegram:
   bot-token: ${TELEGRAM_BOT_TOKEN}
   chat-ids: ${TELEGRAM_CHAT_IDS}
 
+#monitor:
+  #  origem: BSB
+  #  destino: REC
+  #  data-ida: 2027-01-15
+  #  data-volta: 2027-01-20
+  #  preco-alvo-brl: 1000.00
+  # notificar-sempre: false
+
 monitor:
-  origem: BSB
-  destino: REC
-  data-ida: 2027-01-15
-  data-volta: 2027-01-20
-  preco-alvo-brl: 1000.00
   notificar-sempre: false
+  intervalos:
+    - nome: "Janela BSB -> REC (Jan a Jul)"
+      origem: BSB
+      destino: REC
+      data-inicio: 2027-01-10
+      data-fim: 2027-07-25
+      duracao-dias: 5
+      passo-dias: 21
+      max-consultas: 10
+      preco-alvo-brl: 900.00

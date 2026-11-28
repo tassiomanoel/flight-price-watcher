@@ -3,7 +3,7 @@ name: Monitor de Passagens Aéreas
 on:
   # Roda automaticamente 2 vezes ao dia (às 08:00 e às 20:00 horário de Brasília / 11:00 e 23:00 UTC)
   schedule:
-    - cron: '0 11,23 * * *'
+    - cron: '0 11 * * *'
   # Botão manual no GitHub para você testar na hora que quiser!
   workflow_dispatch:
 

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Optional;
 
 @Service
@@ -33,7 +34,7 @@ public class GoogleFlightsService {
                             .queryParam("departure_id", origem)
                             .queryParam("arrival_id", destino)
                             .queryParam("outbound_date", dataIda)
-                            .queryParam("type", temVolta ? "1" : "2") // 1 = Ida e volta | 2 = Só ida
+                            .queryParam("type", temVolta ? "1" : "2")
                             .queryParam("currency", "BRL")
                             .queryParam("hl", "pt-br")
                             .queryParam("gl", "br")
@@ -59,7 +60,13 @@ public class GoogleFlightsService {
         melhorOferta = extrairMelhorDaLista(response.path("best_flights"), melhorOferta, linkBusca);
         melhorOferta = extrairMelhorDaLista(response.path("other_flights"), melhorOferta, linkBusca);
 
-        return Optional.ofNullable(melhorOferta);
+        if (melhorOferta == null) {
+            return Optional.empty();
+        }
+
+        LocalDate ida = LocalDate.parse(dataIda);
+        LocalDate volta = temVolta ? LocalDate.parse(dataVolta) : null;
+        return Optional.of(melhorOferta.comDatas(ida, volta));
     }
 
     private OfertaVoo extrairMelhorDaLista(JsonNode listaVoos, OfertaVoo melhorAtual, String linkBusca) {
@@ -93,7 +100,7 @@ public class GoogleFlightsService {
                     tipoVoo = (paradas == 0) ? "Direto" : paradas + (paradas == 1 ? " parada" : " paradas");
                 }
 
-                melhorAtual = new OfertaVoo(preco, companhia, horarioPartida, tipoVoo, linkBusca);
+                melhorAtual = new OfertaVoo(preco, companhia, horarioPartida, tipoVoo, linkBusca, null, null);
             }
         }
         return melhorAtual;

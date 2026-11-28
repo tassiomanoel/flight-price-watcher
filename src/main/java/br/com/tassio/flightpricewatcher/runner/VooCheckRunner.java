@@ -1,15 +1,15 @@
 package br.com.tassio.flightpricewatcher.runner;
 
+import br.com.tassio.flightpricewatcher.config.MonitorProperties;
+import br.com.tassio.flightpricewatcher.config.MonitorProperties.IntervaloConfig;
 import br.com.tassio.flightpricewatcher.model.OfertaVoo;
 import br.com.tassio.flightpricewatcher.service.GoogleFlightsService;
 import br.com.tassio.flightpricewatcher.service.TelegramNotifierService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
@@ -25,79 +25,102 @@ public class VooCheckRunner implements CommandLineRunner {
 
     private final GoogleFlightsService flightsService;
     private final TelegramNotifierService telegramService;
+    private final MonitorProperties monitorProperties;
 
-    @Value("${monitor.origem}")
-    private String origem;
-
-    @Value("${monitor.destino}")
-    private String destino;
-
-    @Value("${monitor.data-ida}")
-    private String dataIda;
-
-    @Value("${monitor.data-volta:}")
-    private String dataVolta;
-
-    @Value("${monitor.preco-alvo-brl}")
-    private BigDecimal precoAlvo;
-
-    @Value("${monitor.notificar-sempre:false}")
-    private boolean notificarSempre;
-
-    public VooCheckRunner(GoogleFlightsService flightsService, TelegramNotifierService telegramService) {
+    public VooCheckRunner(
+            GoogleFlightsService flightsService,
+            TelegramNotifierService telegramService,
+            MonitorProperties monitorProperties) {
         this.flightsService = flightsService;
         this.telegramService = telegramService;
+        this.monitorProperties = monitorProperties;
     }
 
     @Override
     public void run(String... args) {
-        log.info("A iniciar consulta de voos {} -> {} (Ida: {} | Volta: {})", origem, destino, dataIda, dataVolta);
-
-        Optional<OfertaVoo> ofertaOpt = flightsService.buscarMelhorOferta(origem, destino, dataIda, dataVolta);
-
-        if (ofertaOpt.isEmpty()) {
-            log.warn("Nenhuma oferta encontrada para os parâmetros informados.");
-            return;
-        }
-
-        OfertaVoo oferta = ofertaOpt.get();
-        boolean bateuMeta = oferta.precoTotal().compareTo(precoAlvo) <= 0;
-
-        log.info("Melhor oferta: R$ {} pela {} ({})", oferta.precoTotal(), oferta.companhiaAerea(), oferta.tipoVoo());
-
-        if (bateuMeta || notificarSempre) {
-            String status = bateuMeta ? "🔥 *PREÇO ABAIXO DA META!*" : "ℹ️ *Status da Consulta*";
-            String idaFormatada = formatarDataComDiaSemana(dataIda);
-            String voltaFormatada = (dataVolta != null && !dataVolta.isBlank())
-                    ? formatarDataComDiaSemana(dataVolta)
-                    : "Somente ida";
-
-            String msg = String.format(
-                    "%s\n\n" +
-                            "✈️ *Trecho:* %s ⇄ %s\n" +
-                            "🛫 *Ida:* %s (saída às %s)\n" +
-                            "🛬 *Volta:* %s\n" +
-                            "🏢 *Companhia:* %s (%s)\n" +
-                            "💰 *Menor valor:* R$ %s\n" +
-                            "🎯 *Sua meta:* R$ %s\n\n" +
-                            "🔗 [Abrir pesquisa no Google Flights](%s)",
-                    status,
-                    origem, destino,
-                    idaFormatada, oferta.horarioIda(),
-                    voltaFormatada,
-                    oferta.companhiaAerea(), oferta.tipoVoo(),
-                    oferta.precoTotal(),
-                    precoAlvo,
-                    oferta.linkGoogleFlights()
-            );
-
-            telegramService.enviarMensagem(msg);
-            log.info("Notificação enviada com sucesso para o Telegram!");
+        for (IntervaloConfig intervalo : monitorProperties.getIntervalos()) {
+            processarIntervalo(intervalo);
         }
     }
 
-    private String formatarDataComDiaSemana(String dataIso) {
-        LocalDate data = LocalDate.parse(dataIso);
+    private void processarIntervalo(IntervaloConfig intervalo) {
+        LocalDate inicio = LocalDate.parse(intervalo.getDataInicio());
+        LocalDate fim = LocalDate.parse(intervalo.getDataFim());
+        int passo = Math.max(1, intervalo.getPassoDias());
+        int limiteConsultas = Math.max(1, intervalo.getMaxConsultas());
+
+        log.info("[{}] Varrendo de {} até {} (a cada {} dias, máx. {} consultas)",
+                intervalo.getNome(), inicio, fim, passo, limiteConsultas);
+
+        OfertaVoo melhorDoIntervalo = null;
+        int consultasFeitas = 0;
+
+        for (LocalDate ida = inicio; !ida.isAfter(fim) && consultasFeitas < limiteConsultas; ida = ida.plusDays(passo)) {
+            LocalDate volta = ida.plusDays(intervalo.getDuracaoDias());
+            consultasFeitas++;
+
+            Optional<OfertaVoo> ofertaOpt = flightsService.buscarMelhorOferta(
+                    intervalo.getOrigem(),
+                    intervalo.getDestino(),
+                    ida.toString(),
+                    volta.toString()
+            );
+
+            if (ofertaOpt.isPresent()) {
+                OfertaVoo atual = ofertaOpt.get();
+                log.info("  -> {} a {}: R$ {} ({})", ida, volta, atual.precoTotal(), atual.companhiaAerea());
+
+                if (melhorDoIntervalo == null || atual.precoTotal().compareTo(melhorDoIntervalo.precoTotal()) < 0) {
+                    melhorDoIntervalo = atual;
+                }
+            }
+        }
+
+        if (melhorDoIntervalo == null) {
+            log.warn("[{}] Nenhuma oferta encontrada no intervalo.", intervalo.getNome());
+            return;
+        }
+
+        boolean bateuMeta = melhorDoIntervalo.precoTotal().compareTo(intervalo.getPrecoAlvoBrl()) <= 0;
+
+        if (bateuMeta || monitorProperties.isNotificarSempre()) {
+            String status = bateuMeta ? "🔥 *MENOR PREÇO DO PERÍODO ABAIXO DA META!*" : "ℹ️ *Resumo do Período*";
+            String msg = String.format(
+                    "%s\n" +
+                            "📌 *Janela:* %s (%s a %s)\n\n" +
+                            "✈️ *Trecho:* %s ⇄ %s\n" +
+                            "🛫 *Melhor ida:* %s (saída às %s)\n" +
+                            "🛬 *Volta (+%d dias):* %s\n" +
+                            "🏢 *Companhia:* %s (%s)\n" +
+                            "💰 *Menor valor achado:* R$ %s\n" +
+                            "🎯 *Sua meta:* R$ %s\n\n" +
+                            "🔗 [Abrir pesquisa no Google Flights](%s)",
+                    status,
+                    intervalo.getNome(),
+                    inicio.format(FORMATO_DATA_BR),
+                    fim.format(FORMATO_DATA_BR),
+                    intervalo.getOrigem(),
+                    intervalo.getDestino(),
+                    formatarDataComDiaSemana(melhorDoIntervalo.dataIda()),
+                    melhorDoIntervalo.horarioIda(),
+                    intervalo.getDuracaoDias(),
+                    formatarDataComDiaSemana(melhorDoIntervalo.dataVolta()),
+                    melhorDoIntervalo.companhiaAerea(),
+                    melhorDoIntervalo.tipoVoo(),
+                    melhorDoIntervalo.precoTotal(),
+                    intervalo.getPrecoAlvoBrl(),
+                    melhorDoIntervalo.linkGoogleFlights()
+            );
+
+            telegramService.enviarMensagem(msg);
+            log.info("[{}] Resumo enviado para o Telegram após {} consultas!", intervalo.getNome(), consultasFeitas);
+        } else {
+            log.info("[{}] Menor oferta do período foi R$ {} (acima da meta de R$ {}). Sem notificação.",
+                    intervalo.getNome(), melhorDoIntervalo.precoTotal(), intervalo.getPrecoAlvoBrl());
+        }
+    }
+
+    private String formatarDataComDiaSemana(LocalDate data) {
         String diaSemana = data.getDayOfWeek().getDisplayName(TextStyle.FULL, PT_BR);
         return data.format(FORMATO_DATA_BR) + " (" + diaSemana + ")";
     }
